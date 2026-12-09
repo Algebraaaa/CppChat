@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from harness.checks import require
+from harness.cluster import FUNCTIONAL_MYSQL, LOAD_MYSQL, Cluster
 from performance import aggregate
 from performance import run as load_run
 from performance.reporting import EXIT_CODES, measurement_report, validate_baseline, write_report
@@ -46,6 +47,33 @@ def approved(environment, measurements):
     report = measurement_report(environment, measurements)
     report.update(approved=True, approved_by="isolated-test-reviewer")
     return report
+
+
+def test_load_rejection_records_protocol_error_and_route():
+    detail = load_run.load_rejection(
+        1018,
+        {
+            "error": 1014,
+            "fromuid": 7,
+            "touid": 8,
+            "thread_id": 11,
+            "chat_datas": [{"unique_id": "perf-a"}, {"unique_id": ""}],
+        },
+    )
+    require("error=1014 (DatabaseError)" in detail)
+    require("message_id=1018" in detail and "from=7" in detail and "thread=11" in detail)
+    require("unique_id=perf-a" in detail and "unique_id=," not in detail)
+    unknown = load_run.load_rejection(1019, {"error": 1099})
+    require("error=1099" in unknown and "DatabaseError" not in unknown)
+
+
+def test_load_cluster_keeps_functional_mysql_pool_tight(tmp_path):
+    load = Cluster(tmp_path / "load", tmp_path, mysql_policy=LOAD_MYSQL)
+    functional = Cluster(tmp_path / "functional", tmp_path)
+    require(load.mysql_policy["PoolSize"] == "5")
+    require(load.mysql_policy["BorrowTimeoutSeconds"] == "3")
+    require(functional.mysql_policy == FUNCTIONAL_MYSQL)
+    require(functional.mysql_policy["PoolSize"] == "3")
 
 
 def test_collection_succeeds_without_claiming_an_approved_comparison(
@@ -148,8 +176,12 @@ def test_collect_command_preserves_http_load_failure(k6_exit, measurements, tmp_
     cluster = Mock()
     cluster.ports = {"gate": 8090}
 
-    def isolated_cluster(directory, *args):
+    captured = {}
+
+    def isolated_cluster(directory, *args, **kwargs):
         directory.mkdir()
+        captured.clear()
+        captured.update(kwargs)
         return nullcontext(cluster)
 
     monkeypatch.setattr(load_run, "Cluster", isolated_cluster)
@@ -184,6 +216,7 @@ def test_collect_command_preserves_http_load_failure(k6_exit, measurements, tmp_
         require(load_run.main() == 0)
         report = json.loads((tmp_path / "performance.json").read_text())
         require(report["status"] == "COLLECTED" and report["comparison_status"] == "NOT_RUN")
+    require(captured["mysql_policy"] == LOAD_MYSQL)
 
 
 @pytest.mark.parametrize(

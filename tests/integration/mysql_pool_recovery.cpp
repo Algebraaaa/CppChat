@@ -9,7 +9,9 @@
 #include <future>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 void require(bool condition, const char *message)
@@ -46,8 +48,15 @@ int main()
     const auto password = env("MYSQL_TEST_PASSWORD"), schema = env("MYSQL_TEST_SCHEMA");
     MySqlPoolOptions options;
     options.borrow_timeout = std::chrono::milliseconds(200);
+    std::vector<std::string> diagnostics;
     MySqlPool pool(url, user, password, schema, 1, options,
-                   [](const std::string &) { throw std::runtime_error("Diagnostic failure"); });
+                   [&diagnostics](const std::string &message) {
+                     if (message.rfind("MySQL pool borrow timed out", 0) == 0) {
+                       diagnostics.push_back(message);
+                       return;
+                     }
+                     throw std::runtime_error("Diagnostic failure");
+                   });
     auto invalid_options = options;
     invalid_options.read_timeout_seconds = 0;
     bool rejected = false;
@@ -189,6 +198,10 @@ int main()
     require(!pool.GetConnection(), "Exhausted pool yielded a connection");
     require(std::chrono::steady_clock::now() - wait_start >= options.borrow_timeout,
             "Borrow timeout policy was ignored");
+    require(diagnostics.size() == 1 &&
+                diagnostics.front().find("after 200ms") != std::string::npos &&
+                diagnostics.front().find("capacity=1") != std::string::npos,
+            "Borrow timeout was not reported");
     auto waiter = std::async(std::launch::async, [&pool] { return pool.GetConnection(); });
     require(waiter.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout,
             "Pool over-issued a session");

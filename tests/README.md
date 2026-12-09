@@ -176,7 +176,7 @@ build/test-env/Scripts/python tests/performance/run.py --mode collect --profile 
 python tests/run.py --suite nightly --performance baseline --approved-baseline <approved.json>
 ```
 
-默认 100 连接、每连接 1 条/秒、600 秒，或 50 连接、7200 秒，三次取中位数。k6 测 HTTP，asyncio 复用功能编解码器测真实双节点聊天；检查每条回执、送达和唯一落库，记录吞吐、P95/P99、内存、线程、句柄/FD、在途积压，保存服务端队列指标日志。`--connections/--duration/--runs` 仅诊断，不可冒充约定基线。`--mode collect` 成功完成测量后输出 `COLLECTED`、退出码 0，并明确记录 `comparison_status: NOT_RUN`、`approved: false`；这表示采集成功，不表示性能回归比较通过。夜间及每周稳定性工作流采用此模式。默认 `--mode compare` 保留严格比较语义，缺少 `--approved-baseline` 时在压测前返回 BLOCKED/2；提供带 `approved: true`、`approved_by` 的同环境记录后，P95 超过 20% 退化判 FAIL。无效基线、环境不匹配、接收错误、消息丢失/重复或 k6 阈值失败仍阻止通过；不会自动批准候选。GitHub Summary 直接显示采集或比较结果。每周两小时稳定性在独立长时 CI 作业执行，不占 PR。
+默认 100 连接、每连接 1 条/秒、600 秒，或 50 连接、7200 秒，三次取中位数。k6 测 HTTP，asyncio 复用功能编解码器测真实双节点聊天；检查每条回执、送达和唯一落库，记录吞吐、P95/P99、内存、线程、句柄/FD、在途积压，保存服务端队列指标日志。回执或通知里的 `error` 非 0 时，失败文本带上错误码、消息号、收发 uid、会话和 `unique_id`。采集端不对 `DatabaseError` 重试，避免把连接池排队放大成超时风暴。性能采集使用 `LOAD_MYSQL`（池 5、借用 3 秒、读写 5 秒），与部署默认一致并覆盖 4 个业务线程；功能回归仍用更小的池和 1 秒借用超时。池规模参考 [HikariCP 连接池规模](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing)，保持较小，不把借用超时拉到几十秒。`--connections/--duration/--runs` 仅诊断，不可冒充约定基线。`--mode collect` 成功完成测量后输出 `COLLECTED`、退出码 0，并明确记录 `comparison_status: NOT_RUN`、`approved: false`；这表示采集成功，不表示性能回归比较通过。夜间及每周稳定性工作流采用此模式。默认 `--mode compare` 保留严格比较语义，缺少 `--approved-baseline` 时在压测前返回 BLOCKED/2；提供带 `approved: true`、`approved_by` 的同环境记录后，P95 超过 20% 退化判 FAIL。无效基线、环境不匹配、接收错误、消息丢失/重复或 k6 阈值失败仍阻止通过；不会自动批准候选。GitHub Summary 直接显示采集或比较结果。每周两小时稳定性在独立长时 CI 作业执行，不占 PR。
 
 `--resource-every N` 可在同一负载中每 N 秒为每对账号增加一次 32 KiB 资源上传及接收方下载；独立记录资源 P95/P99 并校验 SHA256。它改变负载模型，必须使用相同模型的批准基线。基础聊天基线默认不附加图片负载。
 
