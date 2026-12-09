@@ -21,8 +21,8 @@ std::string FailureMessage(const sql::SQLException &exception)
 MySqlPool::MySqlPool(const std::string &url, const std::string &user, const std::string &password,
                      const std::string &schema, std::size_t pool_size, MySqlPoolOptions options,
                      ErrorReporter report_error)
-    : _url(url), _user(user), _password(password), _schema(schema), _options(options),
-      _report_error(std::move(report_error))
+    : _url(url), _user(user), _password(password), _schema(schema), _capacity(pool_size),
+      _options(options), _report_error(std::move(report_error))
 {
   const auto valid_seconds = [](int value) { return value > 0 && value <= 300; };
   if (pool_size == 0 || _options.borrow_timeout.count() <= 0 ||
@@ -93,9 +93,20 @@ void MySqlPool::ReportFailure(const std::string &message) const noexcept
 std::unique_ptr<sql::Connection> MySqlPool::GetConnection()
 {
   std::unique_lock<std::mutex> lock(_mutex);
-  if (!_condition.wait_for(lock, _options.borrow_timeout,
-                           [this] { return _stopped || !_connections.empty(); }) ||
-      _stopped) {
+  const bool available = _condition.wait_for(lock, _options.borrow_timeout,
+                                             [this] { return _stopped || !_connections.empty(); });
+  if (!available || _stopped) {
+    // 关闭是正常收尾；只有借用超时才说明池被占满。回调在锁外执行。
+    const auto timeout = _options.borrow_timeout;
+    const auto capacity = _capacity;
+    const bool timed_out = !available && !_stopped;
+    lock.unlock();
+    if (timed_out) {
+      std::ostringstream message;
+      message << "MySQL pool borrow timed out after " << timeout.count()
+              << "ms; no idle connection; capacity=" << capacity;
+      ReportFailure(message.str());
+    }
     return nullptr;
   }
   auto connection = std::move(_connections.front());

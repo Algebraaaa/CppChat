@@ -16,10 +16,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import psutil
 from testcontainers.core.container import DockerContainer
 from harness.checks import require
-from harness.cluster import Cluster, executable
+from harness.cluster import LOAD_MYSQL, Cluster, executable
 from harness.protocol import async_receive, encode, CHUNK_SIZE
 from performance.resource_load import transfer
 from performance.reporting import EXIT_CODES, measurement_report, validate_baseline, write_report
+
+
+_LOAD_ERROR_NAMES = {
+    1001: "Error_Json",
+    1011: "UidInvalid",
+    1014: "DatabaseError",
+    1015: "RedisError",
+    1016: "InternalError",
+    1017: "FriendNotFound",
+}
+
+
+def load_rejection(message_id, body):
+    error = body.get("error")
+    name = _LOAD_ERROR_NAMES.get(error)
+    label = f"{error} ({name})" if name else str(error)
+    unique_ids = [
+        item.get("unique_id")
+        for item in body.get("chat_datas") or []
+        if isinstance(item, dict) and item.get("unique_id")
+    ]
+    identity = f" unique_id={','.join(unique_ids)}" if unique_ids else ""
+    return (
+        "Load message rejected: "
+        f"error={label} message_id={message_id} "
+        f"from={body.get('fromuid')} to={body.get('touid')} thread={body.get('thread_id')}"
+        f"{identity}"
+    )
 
 
 def percentile(values, fraction):
@@ -47,7 +75,7 @@ async def measure(cluster, clients, duration, rate, on_ready=None, resource_ever
             while True:
                 message_id, body = await async_receive(reader)
                 if message_id in (1018, 1019):
-                    require(body.get("error", 0) == 0, "Load message rejected")
+                    require(body.get("error", 0) == 0, load_rejection(message_id, body))
                     for message in body.get("chat_datas", []):
                         key = message.get("unique_id", "")
                         if key in sent_at:
@@ -246,7 +274,9 @@ def main():
             + f"-{index}-{uuid.uuid4().hex[:8]}"
         )
         print(f"Load run {index + 1}/{args.runs}: {clients} connections, {duration}s", flush=True)
-        with Cluster(run, args.server_build, args.configuration) as cluster:
+        with Cluster(
+            run, args.server_build, args.configuration, mysql_policy=LOAD_MYSQL
+        ) as cluster:
             # k6 runs its HTTP load against the same isolated Gate as TCP load.
             k6 = DockerContainer("grafana/k6:0.57.0")
             cluster.stack.callback(k6.stop)

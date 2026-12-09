@@ -25,6 +25,8 @@ WriteTimeoutSeconds=5
 
 未配置时保持这些默认值，有效策略范围为 1–300 秒。连接池分别限制借用等待、连接和读写；这不是整个业务请求的统一截止时间，也不保证取消正在执行的 SQL。
 
+借用等待超时会通过错误回调记录 `MySQL pool borrow timed out after <毫秒>; no idle connection; capacity=<池大小>`。关闭连接池时被唤醒的等待者不记这条日志。隔离功能测试仍把池设为 3、借用超时设为 1 秒，让故障注入尽快失败。性能采集改用上述默认超时，池大小 5，以覆盖压测配置中的 4 个业务线程。池保持较小，依据是 [HikariCP 连接池规模](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing)；借用超时维持在数秒，不用拉到几十秒来掩盖排队。
+
 网关可选 `[GateServer] Host` 指定数字形式的监听地址，默认 `0.0.0.0` 保持现有行为。隔离测试使用 `127.0.0.1` 与动态端口。
 
 ## 规范与验证

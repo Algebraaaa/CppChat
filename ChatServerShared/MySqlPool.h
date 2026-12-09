@@ -31,6 +31,7 @@ public:
   MySqlPool &operator=(const MySqlPool &) = delete;
 
   // 借出前检查并重建失效连接；超时、关闭或重建失败时返回空指针。
+  // 借用超时通过错误回调报告；关闭池唤醒的等待者不报告。
   std::unique_ptr<sql::Connection> GetConnection();
   void ReturnConnection(std::unique_ptr<sql::Connection> connection);
   void Close();
@@ -44,6 +45,7 @@ private:
   std::string _user;
   std::string _password;
   std::string _schema;
+  std::size_t _capacity;
   MySqlPoolOptions _options;
   ErrorReporter _report_error;
 

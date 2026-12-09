@@ -30,6 +30,26 @@ IMAGES = {
     "proxy": "ghcr.io/shopify/toxiproxy:2.9.0",
 }
 
+# Functional cases keep a small pool and a 1s borrow so fault injection fails fast.
+# Load measurement uses the deployed defaults in server-database-recovery.md: pool 5
+# covers the four business workers, and borrow/read/write stay in the few-second range.
+# Pool sizing follows HikariCP (connections ≈ cores * 2 + spindles, kept small).
+# Do not stretch the borrow timeout toward 30s; that turns a full pool into a timeout storm.
+FUNCTIONAL_MYSQL = {
+    "PoolSize": "3",
+    "BorrowTimeoutSeconds": "1",
+    "ConnectTimeoutSeconds": "1",
+    "ReadTimeoutSeconds": "2",
+    "WriteTimeoutSeconds": "2",
+}
+LOAD_MYSQL = {
+    "PoolSize": "5",
+    "BorrowTimeoutSeconds": "3",
+    "ConnectTimeoutSeconds": "3",
+    "ReadTimeoutSeconds": "5",
+    "WriteTimeoutSeconds": "5",
+}
+
 
 def free_port():
     with socket.socket() as probe:
@@ -78,9 +98,10 @@ def redact(text, credentials=()):
 
 
 class Cluster:
-    def __init__(self, directory, build, configuration="Debug"):
+    def __init__(self, directory, build, configuration="Debug", mysql_policy=None):
         self.directory, self.build = Path(directory).resolve(), Path(build).resolve()
         self.configuration = configuration
+        self.mysql_policy = dict(mysql_policy or FUNCTIONAL_MYSQL)
         self.stack = ExitStack()
         self.password = secrets.token_hex(24)
         self.root_password = secrets.token_hex(24)
@@ -300,11 +321,7 @@ class Cluster:
                     "User": self.username,
                     "Passwd": self.password,
                     "Schema": "cppchat",
-                    "PoolSize": "3",
-                    "BorrowTimeoutSeconds": "1",
-                    "ConnectTimeoutSeconds": "1",
-                    "ReadTimeoutSeconds": "2",
-                    "WriteTimeoutSeconds": "2",
+                    **self.mysql_policy,
                 },
                 "Redis": {
                     "Host": proxy_host,
